@@ -114,7 +114,7 @@ export default function ExperimentPage() {
                 <div style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>
                   {exp.variant_count || 0}개 변형 · {exp.testcase_count || 0}개 테스트 ·
                   <span style={{ color: exp.status === 'completed' ? 'var(--color-success)' : exp.status === 'running' ? 'var(--color-warning)' : 'var(--text-dim)' }}>
-                    {exp.status === 'completed' ? ' 완료' : exp.status === 'running' ? ' 실행 중' : ' 대기'}
+                    {exp.status === 'completed' ? ' 완료' : exp.status === 'running' ? ' 실행 중' : exp.status === 'failed' ? ' 중단' : ' 대기'}
                   </span>
                 </div>
               </div>

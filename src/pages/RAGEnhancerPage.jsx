@@ -23,9 +23,10 @@ export default function RAGEnhancerPage() {
   const [config, setConfig] = useState({
     topK: 5,
     minSimilarity: 0.48,
-    model: 'deepseek-v4-pro',
+    model: '',
     maxTokens: 30000,
   });
+  const [models, setModels] = useState([]);
   const [documents, setDocuments] = useState([]);
   const [newDocTitle, setNewDocTitle] = useState('');
   const [newDocContent, setNewDocContent] = useState('');
@@ -35,6 +36,10 @@ export default function RAGEnhancerPage() {
   const [showHow, setShowHow] = useState(true);
 
   useEffect(() => {
+    request('/config').then(({ models, defaultModel }) => {
+      setModels(models);
+      setConfig(current => ({ ...current, model: defaultModel }));
+    }).catch(() => toast.warning('모델 목록을 불러오지 못해 서버 기본값을 사용합니다.'));
     loadDocuments();
   }, []);
 
@@ -259,8 +264,8 @@ export default function RAGEnhancerPage() {
                 <div>
                   <label className="form-label">모델</label>
                   <select className="form-input" value={config.model} onChange={(e) => setConfig({ ...config, model: e.target.value })}>
-                    <option value="deepseek-v4-pro">DeepSeek V4 Pro</option>
-                    <option value="deepseek-v4-flash">DeepSeek V4 Flash</option>
+                    {!models.length && <option value="">서버 기본 모델</option>}
+                    {models.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
                   </select>
                 </div>
                 <div>

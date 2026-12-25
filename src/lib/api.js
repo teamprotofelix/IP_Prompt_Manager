@@ -19,6 +19,9 @@ async function request(endpoint, options = {}) {
   const response = await fetch(`${API_BASE}${endpoint}`, config);
   const data = await response.json();
 
+  if (response.status === 401 && !endpoint.startsWith('/auth/')) {
+    window.dispatchEvent(new Event('session-expired'));
+  }
   if (!response.ok) {
     throw new ApiError(data.error || '요청 처리 중 오류가 발생했습니다.', response.status, data);
   }

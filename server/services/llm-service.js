@@ -1,17 +1,24 @@
-/**
- * LLM Service — DeepSeek API client
- * Adapted from AI댕댕이 api.js pattern
- */
-
+// Keep legacy credentials paired with their original provider.
+const legacy = !process.env.LLM_BASE_URL && !process.env.LLM_API_KEY && !process.env.LLM_MODEL &&
+  Boolean(process.env.DEEPSEEK_API_KEY || process.env.DEEPSEEK_BASE_URL);
+const configuredTimeout = Number(process.env.LLM_TIMEOUT_MS);
 const DEFAULT_CONFIG = {
-  baseUrl: process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com',
-  apiKey: process.env.DEEPSEEK_API_KEY || '',
-  defaultModel: 'deepseek-v4-pro',
+  baseUrl: legacy ? process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com'
+    : process.env.LLM_BASE_URL || 'https://api.exaone.ai/v1',
+  apiKey: legacy ? process.env.DEEPSEEK_API_KEY : process.env.LLM_API_KEY,
+  defaultModel: legacy ? 'deepseek-v4-pro' : process.env.LLM_MODEL || 'k-exaone_v2.5',
   defaultMaxTokens: 30000,
   defaultTemperature: 0.7,
-  requestTimeout: 60000,
+  requestTimeout: Number.isInteger(configuredTimeout) && configuredTimeout > 0 && configuredTimeout <= 2147483647
+    ? configuredTimeout : 60000,
   maxRetries: 3,
 };
+
+export function publicModelConfig() {
+  const defaultModel = DEFAULT_CONFIG.defaultModel;
+  const ids = legacy ? ['deepseek-v4-pro', 'deepseek-v4-flash'] : [defaultModel];
+  return { defaultModel, models: ids.map(id => ({ id, name: id, tokens: 120000 })) };
+}
 
 export class LLMClient {
   constructor(config = {}) {
@@ -22,7 +29,9 @@ export class LLMClient {
    * Send a chat completion request
    */
   async chat({ messages, model, maxTokens, temperature, timeout, maxRetries }) {
-    const url = `${this.config.baseUrl}/chat/completions`;
+    if (!this.config.apiKey?.trim()) throw new Error('LLM API 키를 설정해주세요.');
+    const url = new URL(this.config.baseUrl.trim());
+    url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/chat\/completions$/, '') + '/chat/completions';
     const body = {
       model: model || this.config.defaultModel,
       messages,
@@ -31,14 +40,11 @@ export class LLMClient {
       stream: false,
     };
 
-    const controller = new AbortController();
-    const timeoutMs = timeout || this.config.requestTimeout;
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
     const retries = maxRetries !== undefined ? maxRetries : this.config.maxRetries;
     let lastError = null;
 
     for (let attempt = 0; attempt <= retries; attempt++) {
+      const signal = AbortSignal.timeout(timeout || this.config.requestTimeout);
       try {
         const response = await fetch(url, {
           method: 'POST',
@@ -47,26 +53,19 @@ export class LLMClient {
             'Authorization': `Bearer ${this.config.apiKey}`,
           },
           body: JSON.stringify(body),
-          signal: controller.signal,
+          signal,
         });
 
-        clearTimeout(timeoutId);
-
         if (!response.ok) {
-          const errBody = await response.text().catch(() => '');
-          const error = new Error(`LLM API error (${response.status}): ${errBody}`);
+          await response.body?.cancel();
+          const error = new Error(`LLM API error (${response.status})`);
           error.status = response.status;
-
-          // Don't retry 4xx errors (client errors)
-          if (response.status >= 400 && response.status < 500) {
-            throw error;
-          }
           throw error;
         }
 
         const data = await response.json();
 
-        if (!data.choices || !data.choices[0] || !data.choices[0].message) {
+        if (typeof data.choices?.[0]?.message?.content !== 'string') {
           throw new Error('Invalid response format from LLM API');
         }
 
@@ -80,11 +79,10 @@ export class LLMClient {
           } : null,
         };
       } catch (err) {
-        clearTimeout(timeoutId);
         lastError = err;
 
         // Don't retry on abort or client errors
-        if (err.name === 'AbortError') {
+        if (signal.aborted || err.name === 'AbortError') {
           throw new Error('LLM 요청 시간이 초과되었습니다.');
         }
         if (err.status >= 400 && err.status < 500) {
@@ -100,34 +98,6 @@ export class LLMClient {
     }
 
     throw lastError || new Error('LLM API 요청이 실패했습니다.');
-  }
-
-  /**
-   * Get embeddings for text
-   */
-  async embed(texts) {
-    if (!Array.isArray(texts)) texts = [texts];
-
-    const url = `${this.config.baseUrl}/embeddings`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${this.config.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: 'deepseek-embed',
-        input: texts,
-      }),
-    });
-
-    if (!response.ok) {
-      const errBody = await response.text().catch(() => '');
-      throw new Error(`Embedding API error (${response.status}): ${errBody}`);
-    }
-
-    const data = await response.json();
-    return data.data.map(d => d.embedding);
   }
 }
 

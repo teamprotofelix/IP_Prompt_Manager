@@ -19,7 +19,10 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
+    const expire = () => setUser(null);
+    window.addEventListener('session-expired', expire);
     checkAuth();
+    return () => window.removeEventListener('session-expired', expire);
   }, [checkAuth]);
 
   const login = async (credentials) => {

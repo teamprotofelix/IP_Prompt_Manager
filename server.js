@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import { publicModelConfig } from './server/services/llm-service.js';
 import cookieParser from 'cookie-parser';
 import { fileURLToPath } from 'url';
 import path from 'path';
@@ -48,18 +49,14 @@ async function start() {
 
   // Health check
   app.get('/api/health', (req, res) => {
-    res.json({ status: 'ok', app: '특실심사-PromptManager', timestamp: new Date().toISOString() });
+    res.json({ status: 'ok', app: '특실심사-PromptManager', uptimeSeconds: Math.floor(process.uptime()), timestamp: new Date().toISOString() });
   });
 
   // Public config
   app.get('/api/config', (req, res) => {
     res.json({
       appName: '특실심사-PromptManager',
-      defaultModel: 'deepseek-v4-pro',
-      models: [
-        { id: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash (Fast)', tokens: 120000 },
-        { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro (Powerful)', tokens: 120000 },
-      ],
+      ...publicModelConfig(),
       maxTokens: { default: 30000, min: 1024, max: 120000 },
       categories: [
         {

@@ -21,7 +21,7 @@ export class EvaluationService {
    * Evaluate a prompt against 5 criteria (특실심사 관점)
    */
   async evaluate(promptText, options = {}) {
-    const { model = 'deepseek-v4-pro', maxTokens = 8192 } = options;
+    const { model, maxTokens = 8192 } = options;
 
     const messages = [
       {

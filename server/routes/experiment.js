@@ -122,13 +122,12 @@ router.post('/:id/testcases', requireAuth, (req, res) => {
       'INSERT INTO test_cases (experiment_id, input_text, expected_output, row_index) VALUES (?, ?, ?, ?)'
     );
 
-    const insertMany = db.transaction((items) => {
-      for (let i = 0; i < items.length; i++) {
-        insert.run(req.params.id, items[i].text, items[i].expected || null, i);
+    db.transaction(() => {
+      for (let i = 0; i < inputs.length; i++) {
+        insert.run(req.params.id, inputs[i].text, inputs[i].expected || null, i);
       }
     });
 
-    insertMany(inputs);
     res.json({ message: `${inputs.length}개 테스트 케이스가 추가되었습니다.` });
   } catch (err) {
     console.error('Add test cases error:', err);
@@ -160,7 +159,7 @@ router.post('/:id/testcases/csv', requireAuth, upload.single('file'), (req, res)
     let count = 0;
     const errors = [];
 
-    const insertAll = db.transaction(() => {
+    db.transaction(() => {
       for (let i = 1; i < lines.length; i++) {
         const cols = lines[i].split(',').map(c => c.trim().replace(/^"|"$/g, ''));
         const text = textCol >= 0 ? cols[textCol] : cols[0];
@@ -175,8 +174,6 @@ router.post('/:id/testcases/csv', requireAuth, upload.single('file'), (req, res)
         count++;
       }
     });
-
-    insertAll();
 
     fs.unlinkSync(req.file.path);
 
@@ -209,11 +206,21 @@ router.post('/:id/run', requireAuth, async (req, res) => {
     const testCases = db.prepare('SELECT * FROM test_cases WHERE experiment_id = ? ORDER BY row_index').all(req.params.id);
     if (testCases.length === 0) return res.status(400).json({ error: '테스트 케이스를 추가해주세요.' });
 
+    if (exp.status === 'running') {
+      return res.status(409).json({ error: '이미 실행 중인 실험입니다.' });
+    }
     // Update status
     db.prepare('UPDATE experiments SET status = ? WHERE id = ?').run('running', req.params.id);
 
     // Start async execution
-    runExperimentAsync(req.params.id, variants, testCases, req.user.id);
+    runExperimentAsync(req.params.id, variants, testCases).catch(err => {
+      console.error('Experiment failed:', err.message);
+      try {
+        db.prepare("UPDATE experiments SET status = 'failed' WHERE id = ?").run(req.params.id);
+      } catch (saveError) {
+        console.error('Failed to save experiment status:', saveError.message);
+      }
+    });
 
     res.json({
       message: '실험 실행이 시작되었습니다.',
@@ -225,7 +232,7 @@ router.post('/:id/run', requireAuth, async (req, res) => {
   }
 });
 
-async function runExperimentAsync(experimentId, variants, testCases, userId) {
+async function runExperimentAsync(experimentId, variants, testCases) {
   const db = getDb();
   const llm = getLLMClient();
   const insertResult = db.prepare(
@@ -236,6 +243,7 @@ async function runExperimentAsync(experimentId, variants, testCases, userId) {
   for (const testCase of testCases) {
     for (const variant of variants) {
       const startTime = Date.now();
+      let response;
       try {
         const config = JSON.parse(variant.config_json || '{}');
         const messages = [
@@ -243,23 +251,20 @@ async function runExperimentAsync(experimentId, variants, testCases, userId) {
           { role: 'user', content: testCase.input_text },
         ];
 
-        const response = await llm.chat({
+        response = await llm.chat({
           messages,
           maxTokens: config.maxTokens || 30000,
           temperature: config.temperature !== undefined ? config.temperature : 0.7,
-          model: config.model || 'deepseek-v4-pro',
+          model: config.model,
         });
-
-        const latency = Date.now() - startTime;
-        insertResult.run(
-          testCase.id, variant.id, response.content,
-          latency, response.usage?.totalTokens || 0, 'success'
-        );
       } catch (err) {
-        const latency = Date.now() - startTime;
-        insertResult.run(testCase.id, variant.id, null, latency, 0, 'error');
         console.error(`Test ${testCase.id}/${variant.id} failed:`, err.message);
       }
+      // A storage failure belongs to the worker, not the LLM error path.
+      insertResult.run(
+        testCase.id, variant.id, response?.content ?? null,
+        Date.now() - startTime, response?.usage?.totalTokens || 0, response ? 'success' : 'error'
+      );
     }
   }
 
