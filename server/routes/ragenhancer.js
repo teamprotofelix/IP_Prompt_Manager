@@ -131,7 +131,7 @@ router.post('/enhance', requireAuth, async (req, res) => {
     }
 
     const ragService = getRAGService();
-    const result = await ragService.enhance(promptText, { topK, minSimilarity, model, maxTokens });
+    const result = await ragService.enhance(promptText, { userId: req.user.id, topK, minSimilarity, model, maxTokens });
 
     // Log enhancement
     const db = getDb();
@@ -161,8 +161,7 @@ router.post('/search', requireAuth, async (req, res) => {
     if (!query) return res.status(400).json({ error: '검색어를 입력해주세요.' });
 
     const ragService = getRAGService();
-    const [queryEmbedding] = await ragService.llm.embed([query]);
-    const results = ragService.store.search(queryEmbedding, topK, minSimilarity);
+    const results = ragService.search(query, req.user.id, topK, minSimilarity);
 
     res.json({
       results: results.map(r => ({

@@ -45,92 +45,45 @@ class SqlJsWrapper {
     return this;
   }
 
-  // Prepare a statement (returns a chainable object)
+  // sql.js export() invalidates statements, including those held across awaits.
   prepare(sql) {
-    const stmt = this._db.prepare(sql);
-    const self = this;
+    const execute = (params, read) => {
+      const stmt = this._db.prepare(sql);
+      try {
+        const named = params.length === 1 && params[0] !== null &&
+          typeof params[0] === 'object' && !Array.isArray(params[0]);
+        if (params.length) stmt.bind(named ? params[0] : params);
+        return read(stmt);
+      } finally {
+        stmt.free();
+      }
+    };
 
     return {
-      _stmt: stmt,
       _sql: sql,
-
-      // Run (INSERT/UPDATE/DELETE) with params — returns { changes, lastInsertRowid }
-      run(...params) {
-        if (params.length === 1 && typeof params[0] === 'object' && !Array.isArray(params[0])) {
-          stmt.bind(params[0]);
-        } else if (params.length > 0) {
-          stmt.bind(params);
-        }
-        stmt.step();
-
-        // IMPORTANT: sql.js export()/save() resets last_insert_rowid() and changes() to 0.
-        // Capture both BEFORE free+save.
-        let lastInsertRowid = 0;
-        let changes = 0;
-        try {
-          const info = self._db.exec('SELECT last_insert_rowid() AS lid, changes() AS chg');
-          if (info[0]?.values?.[0]) {
-            lastInsertRowid = Number(info[0].values[0][0]) || 0;
-            changes = Number(info[0].values[0][1]) || 0;
-          }
-        } catch (_) {
-          /* ignore */
-        }
-
-        stmt.free();
-        if (self._autoSave) self.save();
-
-        return { lastInsertRowid, changes };
+      run: (...params) => {
+        const result = execute(params, stmt => {
+          stmt.step();
+          const [[lastInsertRowid, changes]] = this._db.exec(
+            'SELECT last_insert_rowid(), changes()'
+          )[0].values;
+          return { lastInsertRowid, changes };
+        });
+        if (this._autoSave) this.save();
+        return result;
       },
-
-      // Get single row as object
-      get(...params) {
-        if (params.length === 1 && typeof params[0] === 'object' && !Array.isArray(params[0])) {
-          stmt.bind(params[0]);
-        } else if (params.length > 0) {
-          stmt.bind(params);
-        }
-        if (stmt.step()) {
-          const row = stmt.getAsObject();
-          stmt.free();
-          return row;
-        }
-        stmt.free();
-        return undefined;
-      },
-
-      // Get all rows as array of objects
-      all(...params) {
-        if (params.length === 1 && typeof params[0] === 'object' && !Array.isArray(params[0])) {
-          stmt.bind(params[0]);
-        } else if (params.length > 0) {
-          stmt.bind(params);
-        }
-
+      get: (...params) => execute(params, stmt => stmt.step() ? stmt.getAsObject() : undefined),
+      all: (...params) => execute(params, stmt => {
         const rows = [];
-        while (stmt.step()) {
-          rows.push(stmt.getAsObject());
-        }
-        stmt.free();
+        while (stmt.step()) rows.push(stmt.getAsObject());
         return rows;
-      },
-
-      // Get raw results (for special cases)
-      raw(...params) {
-        if (params.length === 1 && typeof params[0] === 'object' && !Array.isArray(params[0])) {
-          stmt.bind(params[0]);
-        } else if (params.length > 0) {
-          stmt.bind(params);
-        }
-
+      }),
+      raw: (...params) => execute(params, stmt => {
         const columns = stmt.getColumnNames();
         const values = [];
-        while (stmt.step()) {
-          values.push(stmt.get());
-        }
-        stmt.free();
+        while (stmt.step()) values.push(stmt.get());
         return { columns, values };
-      },
+      }),
     };
   }
 
@@ -147,20 +100,21 @@ class SqlJsWrapper {
 
   // Transaction helper
   transaction(fn) {
+    const previous = this._autoSave;
+    this._db.run('BEGIN');
     this._autoSave = false;
+    let result;
     try {
-      this._db.run('BEGIN');
-      const result = fn();
+      result = fn();
       this._db.run('COMMIT');
-      this.save();
-      this._autoSave = true;
-      return result;
     } catch (err) {
       this._db.run('ROLLBACK');
-      this.save();
-      this._autoSave = true;
       throw err;
+    } finally {
+      this._autoSave = previous;
     }
+    if (previous) this.save();
+    return result;
   }
 }
 
@@ -389,6 +343,13 @@ export async function initDatabase() {
     try {
       dbWrapper.exec('CREATE INDEX IF NOT EXISTS idx_prompts_category ON prompts(category)');
     } catch (_) { /* ignore */ }
+
+    // Background jobs live in this process and cannot resume after a restart.
+    dbWrapper.exec(`
+      UPDATE experiments SET status = 'failed' WHERE status = 'running';
+      UPDATE optimization_runs SET status = 'stopped', updated_at = datetime('now')
+      WHERE status = 'running';
+    `);
 
     // Seed example patent-exam prompts (skip if templates already exist)
     try {

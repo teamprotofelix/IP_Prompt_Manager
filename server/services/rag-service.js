@@ -18,18 +18,10 @@ export class RAGService {
   async embedAndStore(documentId, title, content, userId) {
     const chunks = this._chunkText(content, 1000);
 
-    // Store chunks with dummy vectors for compatibility
-    for (let i = 0; i < chunks.length; i++) {
-      // Use a simple hash of the text as a pseudo-vector (no embedding API needed)
-      const hashVector = this._textToVector(chunks[i], 768);
-      this.store.add(hashVector, {
-        documentId,
-        title,
-        chunkIndex: i,
-        totalChunks: chunks.length,
-        content: chunks[i],
-      });
-    }
+    this.store.addBatch(chunks.map((chunk, chunkIndex) => ({
+      embedding: this._textToVector(chunk, 768),
+      metadata: { documentId, title, chunkIndex, totalChunks: chunks.length, content: chunk },
+    })));
 
     console.log(`  Stored ${chunks.length} chunks for document "${title}"`);
     return { chunkCount: chunks.length };
@@ -58,7 +50,19 @@ export class RAGService {
   /**
    * Keyword-based search (no embedding API needed)
    */
-  _keywordSearch(promptText, topK = 5) {
+  // Resolve ownership from the DB so existing vector files also work.
+  authorizedVectors(userId) {
+    const rows = getDb().prepare('SELECT id FROM rag_documents WHERE user_id = ?').all(userId);
+    const ids = new Set(rows.map(row => row.id));
+    return this.store.vectors.filter(v => ids.has(v.metadata.documentId));
+  }
+
+  search(query, userId, topK, minSimilarity) {
+    const embedding = this._textToVector(query, 768);
+    return this.store.search(embedding, topK, minSimilarity, this.authorizedVectors(userId));
+  }
+
+  _keywordSearch(promptText, topK, userId) {
     if (this.store.count === 0) return [];
 
     // Extract keywords from prompt (Korean/English words)
@@ -66,7 +70,7 @@ export class RAGService {
     if (keywords.length === 0) return [];
 
     // Score each document by keyword overlap
-    const scored = this.store.vectors.map(v => {
+    const scored = this.authorizedVectors(userId).map(v => {
       const content = (v.metadata.content || '').toLowerCase();
       let score = 0;
       for (const kw of keywords) {
@@ -108,11 +112,11 @@ export class RAGService {
       topK = 5,
       minSimilarity = 0.2,
       maxTokens = 30000,
-      model = 'deepseek-v4-pro',
+      model,
     } = options;
 
     // 1. Text-based keyword search (no embedding API needed)
-    const similarDocs = this._keywordSearch(promptText, topK);
+    const similarDocs = this._keywordSearch(promptText, topK, options.userId);
     console.log(`RAG: Found ${similarDocs.length} similar documents via keyword search`);
 
     // 2. Build context from similar documents

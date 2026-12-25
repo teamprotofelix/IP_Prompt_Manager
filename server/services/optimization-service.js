@@ -23,7 +23,7 @@ export class OptimizationService {
     if (!run) throw new Error('Optimization run not found');
     if (run.status === 'stopped') throw new Error('Optimization run is stopped');
 
-    const { model = 'deepseek-v4-pro', maxTokens = 30000 } = options;
+    const { model, maxTokens = 30000 } = options;
 
     // Get current best prompt version
     const currentBest = this._getBestIteration(db, runId) ||
@@ -67,6 +67,11 @@ export class OptimizationService {
 
     const newScore = newEval.total || 0;
     console.log(`  New score: ${newScore}/25`);
+
+    // A stop request may have arrived while the LLM was responding.
+    if (db.prepare('SELECT status FROM optimization_runs WHERE id = ?').get(runId)?.status !== 'running') {
+      return { status: 'stopped', iteration };
+    }
 
     // Step 4: Create version
     const latest = db.prepare('SELECT MAX(version_num) as v FROM prompt_versions WHERE prompt_id = ?').get(run.prompt_id);
@@ -155,7 +160,7 @@ ${promptText}
     const response = await this.llm.chat({
       messages,
       maxTokens: options.maxTokens || 30000,
-      model: options.model || 'deepseek-v4-pro',
+      model: options.model,
       temperature: 0.5,
     });
 

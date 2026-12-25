@@ -46,7 +46,9 @@ router.post('/', requireAuth, async (req, res) => {
     const run = db.prepare('SELECT * FROM optimization_runs WHERE id = ?').get(result.lastInsertRowid);
 
     // Start the first iteration asynchronously
-    runOptimizationAsync(result.lastInsertRowid, { model, maxTokens });
+    runOptimizationAsync(result.lastInsertRowid, { model, maxTokens }).catch(err => {
+      console.error('Optimization worker failed:', err.message);
+    });
 
     res.status(201).json({ run, message: '최적화가 시작되었습니다.' });
   } catch (err) {
@@ -73,6 +75,7 @@ async function runOptimizationAsync(runId, options) {
       }
 
       const result = await service.runIteration(runId, options);
+      if (result.status === 'stopped') break;
       console.log(`  Iteration ${result.iteration}: ${result.currentScore} → ${result.newScore} (${result.improved ? 'IMPROVED' : 'no change'})`);
 
       if (result.status === 'completed') {

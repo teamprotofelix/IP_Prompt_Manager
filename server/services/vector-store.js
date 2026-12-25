@@ -98,8 +98,8 @@ export class VectorStore {
    * @param {number} topK - Number of results to return
    * @param {number} minSimilarity - Minimum similarity threshold
    */
-  search(queryEmbedding, topK = 5, minSimilarity = 0.48) {
-    const scored = this.vectors
+  search(queryEmbedding, topK = 5, minSimilarity = 0.48, vectors = this.vectors) {
+    const scored = vectors
       .map(v => ({
         ...v,
         score: this.cosineSimilarity(queryEmbedding, v.embedding),
