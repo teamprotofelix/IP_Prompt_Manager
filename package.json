@@ -1,0 +1,39 @@
+{
+  "name": "teuksil-prompt-manager",
+  "version": "1.0.0",
+  "description": "특실심사-PromptManager — 특허·실용신안 심사 전용 프롬프트 관리·평가·최적화 플랫폼",
+  "type": "module",
+  "scripts": {
+    "dev": "node ./node_modules/concurrently/dist/bin/concurrently.js -k \"node ./node_modules/vite/bin/vite.js\" \"node server.js\"",
+    "build": "vite build",
+    "start": "vite build && node server.js",
+    "server": "node server.js",
+    "seed": "node scripts/seed-prompts.js",
+    "seed:force": "node scripts/seed-prompts.js --force"
+  },
+  "dependencies": {
+    "@react-three/drei": "^9.114.3",
+    "@react-three/fiber": "^8.17.10",
+    "bcryptjs": "^2.4.3",
+    "cookie-parser": "^1.4.6",
+    "echarts": "^5.5.1",
+    "echarts-for-react": "^3.0.2",
+    "express": "^4.21.0",
+    "framer-motion": "^11.11.0",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^1.4.5-lts.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.28.0",
+    "sql.js": "^1.11.0",
+    "three": "^0.169.0",
+    "uuid": "^10.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.3",
+    "@vitejs/plugin-react": "^4.3.2",
+    "concurrently": "^9.0.1",
+    "dotenv": "^16.4.5",
+    "vite": "^5.4.8"
+  }
+}
